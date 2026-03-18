@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="ja">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>3D Football - Speed 18 & Fixed Physics</title>
+  <style>
+    body {
+      margin: 0;
+      overflow: hidden;
+      background-color: #87CEEB;
+      cursor: pointer;
+      font-family: sans-serif;
+      touch-action: none;
+    }
+
+    #goalMessage {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      color: black;
+      font-size: 120px;
+      font-weight: bold;
+      text-shadow: 5px 5px #666;
+      display: none;
+      z-index: 100;
+      pointer-events: none;
+    }
+
+    #scoreBoard {
+      position: fixed;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: rgba(0, 0, 0, 0.5);
+      color: white;
+      padding: 10px 30px;
+      font-size: 32px;
+      font-weight: bold;
+      border-radius: 10px;
+      z-index: 100;
+      display: flex;
+      gap: 20px;
+      border: 2px solid #fff;
+    }
+
+    .red-score {
+      color: #ff4444;
+    }
+
+    .blue-score {
+      color: #4444ff;
+    }
+
+    /* スマホ用ボタン UI */
+    #uiContainer {
+      position: fixed;
+      bottom: 40px;
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      padding: 0 40px;
+      box-sizing: border-box;
+      z-index: 200;
+      pointer-events: none;
+    }
+
+    .ctrl-btn {
+      width: 100px;
+      height: 100px;
+      background: rgba(255, 255, 255, 0.4);
+      border: 4px solid #fff;
+      border-radius: 50%;
+      color: white;
+      font-weight: bold;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      pointer-events: auto;
+      font-size: 20px;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    .ctrl-btn:active {
+      background: rgba(255, 255, 255, 0.8);
+    }
+  </style>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+
+<body>
+  <div id="scoreBoard">
+    <div class="red-score">RED <span id="redScore">0</span></div>
+    <div>-</div>
+    <div class="blue-score"><span id="blueScore">0</span> BLUE</div>
+  </div>
+  <div id="goalMessage">GOAL!!</div>
+
+  <div id="uiContainer">
+    <div id="btnMove" class="ctrl-btn">MOVE</div>
+    <div id="btnKick" class="ctrl-btn">KICK</div>
+  </div>
+
+  <script>
+    const PITCH_W = 68, PITCH_H = 105, GROUND_W = 100, GROUND_H = 140;
+const GRAVITY = -9.8, BOUNCE = 0.7, FRICTION = 0.98;
+let ballVelocityY = 0, ballVelocityX = 0, ballVelocityZ = 0;
+let scoreRed = 0, scoreBlue = 0;
+let lastKicker = null;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87CEEB);
+const renderer = new THREE.WebGLRenderer({antialias: true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(window.devicePixelRatio);
+document.body.appendChild(renderer.domElement);
+scene.add(new THREE.AmbientLight(0xffffff, 1.0));
+const ground = new THREE.Mesh(new THREE.PlaneGeometry(GROUND_W, GROUND_H), new THREE.MeshLambertMaterial({color: 0x1b5e20}));
+ground.rotation.x = -Math.PI / 2;
+scene.add(ground);
+const wallMat = new THREE.MeshLambertMaterial({color: 0x5D4037});
+const createWall = (w, h, d, x, y, z) => {
+    const wall = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), wallMat);
+    wall.position.set(x, y, z);
+    scene.add(wall);
+};
+createWall(GROUND_W, 5, 1, 0, 2.5, GROUND_H/2); createWall(GROUND_W, 5, 1, 0, 2.5, -GROUND_H/2);
+createWall(1, 5, GROUND_H, GROUND_W/2, 2.5, 0); createWall(1, 5, GROUND_H, -GROUND_W/2, 2.5, 0);
+
+const lineMat = new THREE.MeshBasicMaterial({color: 0xffffff, side: THREE.DoubleSide});
+const addLine = (w, h, x, z) => {
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), lineMat);
+    m.rotation.x = -Math.PI/2; m.position.set(x, 0.1, z); scene.add(m);
+};
+const addArc = (r, s, e, x, z) => {
+    const m = new THREE.Mesh(new THREE.RingGeometry(r, r+0.5, 64, 1, s, e), lineMat);
+    m.rotation.x = -Math.PI/2; m.position.set(x, 0.1, z); scene.add(m);
+};
+const addDot = (x, z) => {
+    const m = new THREE.Mesh(new THREE.CircleGeometry(0.5, 32), lineMat);
+    m.rotation.x = -Math.PI/2; m.position.set(x, 0.11, z); scene.add(m);
+};
+
+addLine(PITCH_W+0.5, 0.5, 0, PITCH_H/2); addLine(PITCH_W+0.5, 0.5, 0, -PITCH_H/2);
+addLine(0.5, PITCH_H+0.5, PITCH_W/2, 0);
+addLine(0.5, PITCH_H+0.5, -PITCH_W/2, 0);
+addLine(PITCH_W, 0.5, 0, 0); addArc(9.15, 0, Math.PI*2, 0, 0); addDot(0, 0);
+[1, -1].forEach(side => {
+    const z = (PITCH_H/2) * side;
+    addLine(40.32, 0.5, 0, z-16.5*side); addLine(0.5, 16.5, 20.16, z-8.25*side); addLine(0.5, 16.5, -20.16, z-8.25*side);
+    addLine(18.32, 0.5, 0, z-5.5*side); addLine(0.5, 5.5, 9.16, z-2.75*side); addLine(0.5, 5.5, -9.16, z-2.75*side);
+    addDot(0, z-11*side);
+});
+const goals = [];
+function createGoal(zPos, color) {
+    const group = new THREE.Group(), w = 21.96, h = 7.32, d = 6.0;
+    const pM = new THREE.MeshLambertMaterial({color: color});
+    const nM = new THREE.MeshBasicMaterial({color: color, wireframe: true, transparent: true, opacity: 0.4, side: THREE.DoubleSide, depthWrite: false});
+    const bar = new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.12,w,16), pM);
+    bar.rotation.z = Math.PI/2; bar.position.set(0,h,0); group.add(bar);
+    const post = new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.12,h,16), pM);
+    const lP = post.clone(); lP.position.set(-w/2,h/2,0); group.add(lP);
+    const rP = post.clone(); rP.position.set(w/2,h/2,0); group.add(rP);
+    const bN = new THREE.Mesh(new THREE.PlaneGeometry(w,h), nM); bN.position.set(0,h/2,d);
+    group.add(bN);
+    const sN = new THREE.Mesh(new THREE.PlaneGeometry(d,h), nM); sN.rotation.y = Math.PI/2;
+    const lS = sN.clone(); lS.position.set(-w/2,h/2,d/2); group.add(lS);
+    const rS = sN.clone(); rS.position.set(w/2,h/2,d/2); group.add(rS);
+    const tN = new THREE.Mesh(new THREE.PlaneGeometry(w,d), nM); tN.rotation.x = Math.PI/2; tN.position.set(0,h,d/2); group.add(tN);
+    group.position.set(0, 0, zPos); if(zPos < 0) group.rotation.y = Math.PI;
+    scene.add(group);
+    goals.push({zFront: zPos, zBack: zPos + (zPos > 0 ? d : -d), xMin: -w/2, xMax: w/2, yMax: h, dir: zPos > 0 ? 1 : -1, team: zPos > 0 ? "RED_TARGET" : "BLUE_TARGET"});
+}
+createGoal(PITCH_H/2, 0xff0000);
+createGoal(-PITCH_H/2, 0x0000ff);
+
+const ballRadius = 1.2;
+const ball = new THREE.Mesh(new THREE.SphereGeometry(ballRadius, 32, 32), new THREE.MeshLambertMaterial({color: 0xffa500}));
+ball.position.set(0, 2, 0); scene.add(ball);
+
+const s = 1.5;
+const geoTorso = new THREE.CylinderGeometry(0.5*s, 0.35*s, 1.3*s, 12);
+const geoHead = new THREE.SphereGeometry(0.35*s, 12, 12);
+const geoArm = new THREE.CylinderGeometry(0.12*s, 0.1*s, 1.2*s, 8);
+const geoThigh = new THREE.CylinderGeometry(0.18*s, 0.15*s, 0.9*s, 8);
+const geoShin = new THREE.CylinderGeometry(0.15*s, 0.12*s, 0.9*s, 8);
+const geoEye = new THREE.SphereGeometry(0.15*s, 8, 8);
+const geoPupil = new THREE.SphereGeometry(0.08*s, 8, 8);
+
+function createBackNameTag(name) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 128; canvas.height = 64;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.fillRect(0, 0, 128, 64);
+    ctx.fillStyle = 'black';
+    ctx.font = 'bold 32px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(name, 64, 44);
+    const texture = new THREE.CanvasTexture(canvas);
+    const material = new THREE.MeshBasicMaterial({ map: texture, transparent: true, side: THREE.DoubleSide });
+    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 0.7), material);
+    return mesh;
+}
+
+const names = ["田中", "佐藤", "鈴木", "高橋", "伊藤", "渡辺", "山本", "中村", "小林", "加藤", "吉田", "佐々木"];
+const allPlayers = [];
+const npcs = [];
+
+function buildCharacterModel(pantColor) {
+    const wM = new THREE.MeshLambertMaterial({color: 0xf0f0f0}), oM = new THREE.MeshLambertMaterial({color: pantColor});
+    const blackM = new THREE.MeshLambertMaterial({color: 0x000000}), whiteM = new THREE.MeshLambertMaterial({color: 0xffffff});
+    const char = new THREE.Group(), body = new THREE.Group();
+    const torso = new THREE.Mesh(geoTorso, wM); torso.position.y = 2.45*s; body.add(torso);
+    const head = new THREE.Mesh(geoHead, wM); head.position.y = 3.4*s;
+    [[-0.18, 1], [0.18, 1]].forEach(eyePos => {
+        const eye = new THREE.Mesh(geoEye, whiteM);
+        eye.position.set(eyePos[0]*s, 0.1*s, 0.25*s);
+        const pupil = new THREE.Mesh(geoPupil, blackM);
+        pupil.position.set(0, 0, 0.08*s); eye.add(pupil);
+        head.add(eye);
+    });
+    body.add(head);
+    const armL = new THREE.Group(); armL.position.set(-0.5*s, 3.0*s, 0); const aLM = new THREE.Mesh(geoArm, wM); aLM.position.y = -0.6*s;
+    aLM.rotation.z = Math.PI/12; armL.add(aLM);
+    const armR = new THREE.Group(); armR.position.set(0.5*s, 3.0*s, 0); const aRM = new THREE.Mesh(geoArm, wM);
+    aRM.position.y = -0.6*s; aRM.rotation.z = -Math.PI/12; armR.add(aRM);
+    body.add(armL, armR);
+    const legL = new THREE.Group(); legL.position.set(-0.25*s, 1.8*s, 0);
+    const tL = new THREE.Mesh(geoThigh, oM); tL.position.y = -0.45*s; legL.add(tL);
+    const sLG = new THREE.Group(); sLG.position.y = -0.9*s;
+    const sLM = new THREE.Mesh(geoShin, oM); sLM.position.y = -0.45*s; sLG.add(sLM); legL.add(sLG);
+    const legR = new THREE.Group(); legR.position.set(0.25*s, 1.8*s, 0);
+    const tR = new THREE.Mesh(geoThigh, oM); tR.position.y = -0.45*s; legR.add(tR);
+    const sRG = new THREE.Group(); sRG.position.y = -0.9*s;
+    const sRM = new THREE.Mesh(geoShin, oM); sRM.position.y = -0.45*s; sRG.add(sRM); legR.add(sRG);
+    
+    const yRot = new THREE.Group();
+    const zRot = new THREE.Group();
+    const container = new THREE.Group();
+    
+    char.add(body, legL, legR);
+    yRot.add(char);
+    zRot.add(yRot);
+    container.add(zRot);
+    
+    return { container, zRot, yRot, char, body, armL, armR, legL, shinL: sLG, legR, shinR: sRG };
+}
+
+function createCharacter(x, z, pantColor, isUser = false, targetGoalZ = 0) {
+    const model = buildCharacterModel(pantColor);
+    model.container.position.set(x, 0, z); scene.add(model.container);
+    const nameStr = isUser ? "あなた" : names[Math.floor(Math.random() * names.length)];
+    const tag = createBackNameTag(nameStr);
+    tag.position.set(0, 2.7*s, -0.55*s);
+    tag.rotation.y = Math.PI;
+    model.body.add(tag);
+
+    const obj = {
+        mesh: model.container, 
+        zRot: model.zRot, yRot: model.yRot, char: model.char,
+        parts: {body: model.body, armL: model.armL, armR: model.armR, legL: model.legL, shinL: model.shinL, legR: model.legR, shinR: model.shinR},
+        walkTime: 0, speed: 18.0, isKicking: false, kickTime: 0, hasKicked: false,
+        targetGoalZ, isDown: false, downTimer: 0,
+        invincibleTimer: 0,
+        startPos: {x, z}, pantColor,
+        isPassing: false,
+        vx: 0, vy: 0, vz: 0, rotY: 0, rotZ: 0,
+        learningData: { shootSuccess: 1, positionEfficiency: 1, passSuccess: 1 },
+        isUser: isUser
+    };
+    allPlayers.push(obj);
+    if(!isUser) npcs.push(obj);
+    return obj;
+}
+
+const player = createCharacter(5, 5, 0xd35400, true);
+player.cameraTheta = 0;
+player.cameraPhi = Math.PI/6;
+
+const bColor = 0x0000FF, rColor = 0xFF0000;
+createCharacter(0, -25, bColor, false, PITCH_H/2); createCharacter(15, -35, bColor, false, PITCH_H/2);
+createCharacter(-15, -35, bColor, false, PITCH_H/2); createCharacter(10, -50, bColor, false, PITCH_H/2);
+createCharacter(-10, -50, bColor, false, PITCH_H/2);
+createCharacter(-5, 10, rColor, false, -PITCH_H/2);
+createCharacter(15, 25, rColor, false, -PITCH_H/2); createCharacter(-15, 25, rColor, false, -PITCH_H/2);
+createCharacter(0, 40, rColor, false, -PITCH_H/2);
+
+let isGoalAnimating = false;
+const resetGame = () => {
+    ball.position.set(0, 2, 0);
+    ballVelocityX = ballVelocityY = ballVelocityZ = 0;
+    lastKicker = null;
+    allPlayers.forEach(p => {
+        p.mesh.position.set(p.startPos.x, 0, p.startPos.z);
+        p.char.position.y = 0; p.zRot.rotation.set(0,0,0); p.yRot.rotation.set(0,0,0);
+        p.vx = p.vy = p.vz = p.rotY = p.rotZ = 0;
+        p.isDown = false; p.downTimer = 0; p.invincibleTimer = 0; p.isKicking = false;
+    });
+    player.cameraTheta = 0;
+    isGoalAnimating = false; document.getElementById('goalMessage').style.display = 'none';
+};
+
+const keys = {};
+window.onkeydown = (e) => keys[e.key] = true; window.onkeyup = (e) => keys[e.key] = false;
+
+// --- スマホ操作修正箇所：全画面対応を強化 ---
+let isMovePressed = false;
+const btnMove = document.getElementById('btnMove');
+const btnKick = document.getElementById('btnKick');
+
+// 全画面表示への切り替え関数
+function toggleFullscreen() {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+        if (document.documentElement.requestFullscreen) {
+            document.documentElement.requestFullscreen();
+        } else if (document.documentElement.webkitRequestFullscreen) {
+            document.documentElement.webkitRequestFullscreen();
+        }
+    }
+}
+
+// 画面全体のタップで全画面
+renderer.domElement.addEventListener('click', toggleFullscreen);
+
+// ボタン操作（前進）
+btnMove.addEventListener('touchstart', (e) => { e.preventDefault(); isMovePressed = true; toggleFullscreen(); }, {passive: false});
+btnMove.addEventListener('touchend', (e) => { e.preventDefault(); isMovePressed = false; }, {passive: false});
+btnMove.addEventListener('mousedown', () => isMovePressed = true);
+btnMove.addEventListener('mouseup', () => isMovePressed = false);
+
+// ボタン操作（キック）
+const triggerKick = (e) => {
+    e.preventDefault();
+    toggleFullscreen();
+    if (!player.isKicking && !isGoalAnimating && !player.isDown) {
+        player.isKicking = true; player.kickTime = 0; player.hasKicked = false; player.isPassing = false;
+    }
+};
+btnKick.addEventListener('touchstart', triggerKick, {passive: false});
+btnKick.addEventListener('mousedown', triggerKick);
+
+// スワイプ視点移動
+let lastTouchX = 0;
+renderer.domElement.addEventListener('touchstart', (e) => {
+    lastTouchX = e.touches[0].pageX;
+}, {passive: false});
+
+renderer.domElement.addEventListener('touchmove', (e) => {
+    const touchX = e.touches[0].pageX;
+    const movementX = touchX - lastTouchX;
+    player.cameraTheta -= movementX * 0.008;
+    lastTouchX = touchX;
+}, {passive: false});
+// -----------------------
+
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 2000);
+const clock = new THREE.Clock();
+
+function updateCharacterPhysics(p, delta, isMoving, targetTheta) {
+    if (p.invincibleTimer > 0) p.invincibleTimer -= delta;
+    
+    if (p.isDown) {
+        p.downTimer -= delta;
+        p.isKicking = false;
+        p.vy += GRAVITY * delta * 5;
+        p.mesh.position.y += p.vy * delta;
+        if (p.mesh.position.y < 0.5) {
+            p.mesh.position.y = 0.5;
+            p.vy = -p.vy * BOUNCE;
+            if (Math.abs(p.vy) < 0.2) p.vy = 0;
+        }
+        p.mesh.position.x += p.vx * delta;
+        p.mesh.position.z += p.vz * delta;
+        const lX = GROUND_W/2 - 3.5, lZ = GROUND_H/2 - 3.5;
+        if (Math.abs(p.mesh.position.x) > lX) { p.mesh.position.x = Math.sign(p.mesh.position.x) * lX; p.vx *= -BOUNCE; }
+        if (Math.abs(p.mesh.position.z) > lZ) { p.mesh.position.z = Math.sign(p.mesh.position.z) * lZ; p.vz *= -BOUNCE; }
+        p.vx *= 0.90; p.vz *= 0.90;
+        p.zRot.rotation.z += p.rotZ * delta;
+        p.yRot.rotation.y += p.rotY * delta;
+        p.rotY *= 0.90; p.rotZ *= 0.90;
+
+        if (p.downTimer <= 0) {
+            p.isDown = false; 
+            p.char.position.y = 0;
+            p.zRot.rotation.set(0, 0, 0); 
+            p.yRot.rotation.set(0, 0, 0);
+            p.mesh.position.y = 0;
+            p.invincibleTimer = 0.6;
+        }
+        return;
+    }
+
+    if (p.isKicking) {
+        p.kickTime += delta;
+        if (p.kickTime < 0.6) { const t = p.kickTime/0.6; p.parts.legR.rotation.x = (Math.PI/2.5)*t; p.parts.shinR.rotation.x = (Math.PI/1.8)*t;
+        }
+        else if (p.kickTime < 0.8) {
+            const t = (p.kickTime-0.6)/0.2;
+            p.parts.legR.rotation.x = (Math.PI/2.5)*(1-t) - (Math.PI/3)*t; p.parts.shinR.rotation.x = (Math.PI/1.8)*(1-t);
+            if (!p.hasKicked && t > 0.5) {
+                const kickTheta = p.mesh.rotation.y;
+                const dx = Math.sin(kickTheta), dz = Math.cos(kickTheta);
+                if (p.mesh.position.distanceTo(ball.position) < 5.0) {
+                    const power = (p.isPassing ? 54 : 90);
+                    ballVelocityX = dx*power; ballVelocityZ = dz*power; ballVelocityY = p.isPassing ? 3 : 10;
+                    p.hasKicked = true; lastKicker = p;
+                }
+                allPlayers.forEach(other => {
+                    if (p === other) return;
+                    const dist = p.mesh.position.distanceTo(other.mesh.position);
+                    if (dist < 6.0 && other.invincibleTimer <= 0) {
+                        other.isDown = true; other.downTimer = 3.0;
+                        other.vx = dx * 90; other.vz = dz * 90; other.vy = 12;
+                        other.rotY = 20.0; other.rotZ = (Math.random() - 0.5) * 35.0;
+                        other.char.position.y = -2.5*s; other.zRot.rotation.x = Math.PI/2;
+                    }
+                });
+            }
+        } else if (p.kickTime < 1.2) { p.parts.legR.rotation.x = -(Math.PI/3)*(1-(p.kickTime-0.8)/0.4);
+        p.parts.shinR.rotation.x = 0; }
+        else p.isKicking = false;
+        if (!p.isUser || !isMoving) { p.parts.legL.rotation.x = p.parts.shinL.rotation.x = 0;
+        }
+    }
+
+    if (isMoving) {
+        if (!p.isKicking || p.isUser) {
+            p.mesh.position.x += Math.sin(targetTheta)*p.speed*delta;
+            p.mesh.position.z += Math.cos(targetTheta)*p.speed*delta;
+            p.mesh.position.x = Math.max(-GROUND_W/2+1.5, Math.min(GROUND_W/2-1.5, p.mesh.position.x));
+            p.mesh.position.z = Math.max(-GROUND_H/2+1.5, Math.min(GROUND_H/2-1.5, p.mesh.position.z));
+            p.mesh.rotation.y = targetTheta;
+        }
+        if (!p.isKicking) {
+            p.walkTime += delta*8;
+            p.parts.armL.rotation.x = Math.sin(p.walkTime)*0.8; p.parts.armR.rotation.x = Math.sin(p.walkTime+Math.PI)*0.8;
+            p.parts.legL.rotation.x = Math.sin(p.walkTime+Math.PI)*0.6; p.parts.legR.rotation.x = Math.sin(p.walkTime)*0.6;
+            p.parts.shinL.rotation.x = Math.max(0, Math.sin(p.walkTime+Math.PI)*1.5); p.parts.shinR.rotation.x = Math.max(0, Math.sin(p.walkTime)*1.5);
+            p.parts.body.position.y = Math.abs(Math.sin(p.walkTime*2))*0.15;
+        } else if (p.isUser) {
+            p.walkTime += delta*8;
+            p.parts.armL.rotation.x = Math.sin(p.walkTime)*0.4; p.parts.legL.rotation.x = Math.sin(p.walkTime+Math.PI)*0.3;
+            p.parts.body.position.y = Math.abs(Math.sin(p.walkTime*2))*0.08;
+        }
+    } else if (!p.isKicking) {
+        const d = 10*delta;
+        ['armL','armR','legL','legR','shinL','shinR'].forEach(pts => p.parts[pts].rotation.x += (0-p.parts[pts].rotation.x)*d);
+        p.parts.body.position.y += (0-p.parts.body.position.y)*d;
+    }
+    
+    allPlayers.forEach(other => {
+        if (p === other) return;
+        const dist = p.mesh.position.distanceTo(other.mesh.position);
+        if (dist < 3.0) {
+            if (other.isDown && !p.isDown && !p.isKicking && p.invincibleTimer <= 0) {
+                p.isDown = true; p.downTimer = 3.0; 
+                p.vx = (p.mesh.position.x - other.mesh.position.x) * 10;
+                p.vz = (p.mesh.position.z - other.mesh.position.z) * 10;
+                p.vy = 5; p.rotY = 10; p.rotZ = 10;
+                p.char.position.y = -2.5*s; p.zRot.rotation.x = Math.PI/2;
+            } else if (!other.isDown && !p.isDown) {
+                const pushDir = new THREE.Vector3().subVectors(p.mesh.position, other.mesh.position).normalize();
+                p.mesh.position.addScaledVector(pushDir, 0.1); other.mesh.position.addScaledVector(pushDir, -0.1);
+            }
+        }
+    });
+    if (!p.isKicking && !isGoalAnimating) {
+        if (p.mesh.position.distanceTo(ball.position) < 3.7 && ball.position.y < 8.0) {
+            if (Math.abs(ballVelocityX) + Math.abs(ballVelocityZ) > 25 && p.invincibleTimer <= 0) { 
+                p.isDown = true; p.downTimer = 3.0;
+                p.vx = ballVelocityX * 0.5; p.vz = ballVelocityZ * 0.5; p.vy = 8;
+                p.rotY = 15; p.rotZ = 15;
+                p.char.position.y = -2.5*s; p.zRot.rotation.x = Math.PI/2;
+            }
+            const angle = Math.atan2(ball.position.x-p.mesh.position.x, ball.position.z-p.mesh.position.z);
+            const pP = isMoving ? 3.5 : 1;
+            ballVelocityX = Math.sin(angle)*pP; ballVelocityZ = Math.cos(angle)*pP;
+            ball.position.x = p.mesh.position.x + Math.sin(angle)*3.7;
+            ball.position.z = p.mesh.position.z + Math.cos(angle)*3.7;
+            lastKicker = p;
+        }
+    }
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+    const delta = Math.min(clock.getDelta(), 0.1);
+
+    ballVelocityY += GRAVITY * delta * 5;
+    ball.position.y += ballVelocityY * delta;
+    if (ball.position.y < ballRadius) { ball.position.y = ballRadius; ballVelocityY = -ballVelocityY * BOUNCE;
+    if (Math.abs(ballVelocityY) < 0.1) ballVelocityY = 0; }
+    ball.position.x += ballVelocityX * delta;
+    ball.position.z += ballVelocityZ * delta;
+    ballVelocityX *= FRICTION; ballVelocityZ *= FRICTION;
+
+    if (!isGoalAnimating) {
+        goals.forEach(g => {
+            const zMin = Math.min(g.zFront, g.zBack), zMax = Math.max(g.zFront, g.zBack);
+            if (ball.position.x > g.xMin-ballRadius && ball.position.x < g.xMax+ballRadius && ball.position.y > 0 && ball.position.y < g.yMax+ballRadius && ball.position.z > zMin-ballRadius && ball.position.z < zMax+ballRadius) {
+                if (ball.position.x > g.xMin+0.5 && ball.position.x < g.xMax-0.5 && (g.dir>0 ? ball.position.z>g.zFront+1 : ball.position.z<g.zFront-1)) {
+                    isGoalAnimating = true; document.getElementById('goalMessage').style.display = 'block';
+                    if(g.team === "BLUE_TARGET") { scoreRed++; document.getElementById('redScore').innerText = scoreRed; }
+                    else { scoreBlue++; document.getElementById('blueScore').innerText = scoreBlue; }
+                    setTimeout(resetGame, 1500);
+                }
+                if (g.dir > 0 && ball.position.z > g.zBack-ballRadius) { ball.position.z = g.zBack-ballRadius;
+                ballVelocityZ *= -BOUNCE; }
+                else if (g.dir < 0 && ball.position.z < g.zBack+ballRadius) { ball.position.z = g.zBack+ballRadius;
+                ballVelocityZ *= -BOUNCE; }
+                if (ball.position.x < g.xMin+ballRadius) { ball.position.x = g.xMin-ballRadius;
+                ballVelocityX *= -BOUNCE; }
+                else if (ball.position.x > g.xMax-ballRadius) { ball.position.x = g.xMax+ballRadius;
+                ballVelocityX *= -BOUNCE; }
+                if (ball.position.y > g.yMax-ballRadius) { ball.position.y = g.yMax+ballRadius;
+                ballVelocityY *= -BOUNCE; }
+            }
+        });
+    }
+
+    if (Math.abs(ball.position.x) > GROUND_W/2-ballRadius) { ball.position.x = Math.sign(ball.position.x) * (GROUND_W/2-ballRadius); ballVelocityX *= -BOUNCE;
+    }
+    if (Math.abs(ball.position.z) > GROUND_H/2-ballRadius) { ball.position.z = Math.sign(ball.position.z) * (GROUND_H/2-ballRadius);
+    ballVelocityZ *= -BOUNCE; }
+
+    // 前進判定：ボタン or キー
+    const isMoving = isMovePressed || keys['ArrowUp'] || keys['w'] || keys['W'];
+    updateCharacterPhysics(player, delta, isMoving && !isGoalAnimating && !player.isDown, player.cameraTheta);
+
+    npcs.forEach(npc => {
+        let move = false, theta = npc.mesh.rotation.y;
+        if (!isGoalAnimating && !npc.isDown) {
+            const distToBall = npc.mesh.position.distanceTo(ball.position);
+            if (distToBall < 5.0 && !npc.isKicking) {
+                npc.isKicking = true; npc.kickTime = 0; npc.hasKicked = false;
+                theta = Math.atan2(ball.position.x - npc.mesh.position.x, ball.position.z - npc.mesh.position.z);
+            } else if (!npc.isKicking) {
+                move = true; theta = Math.atan2(ball.position.x - npc.mesh.position.x, ball.position.z - npc.mesh.position.z);
+            }
+        }
+        updateCharacterPhysics(npc, delta, move, theta);
+    });
+    camera.position.x = player.mesh.position.x - Math.sin(player.cameraTheta)*10*Math.cos(player.cameraPhi);
+    camera.position.z = player.mesh.position.z - Math.cos(player.cameraTheta)*10*Math.cos(player.cameraPhi);
+    camera.position.y = player.mesh.position.y + Math.sin(player.cameraPhi)*12;
+    camera.lookAt(player.mesh.position.x, player.mesh.position.y+3, player.mesh.position.z);
+    renderer.render(scene, camera);
+}
+animate();
+window.onresize = () => { camera.aspect = window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); };
+  </script>
+</body>
+
+</html>
